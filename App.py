@@ -1,998 +1,541 @@
 import streamlit as st
+from ultralytics import YOLO
+from PIL import Image
+
+# Стили (Фон и текст)
+st.markdown(
+    """
+    <style>
+    .stApp {
+        background-image: url("https://img.freepik.com/free-vector/flat-world-environment-day-background_23-2148904580.jpg");
+        background-size: cover;
+        background-position: center;
+        background-attachment: fixed;
+    }
+    .block-container {
+        background-color: #FFFFFF !important;
+        border-radius: 15px;
+        padding: 2rem;
+        margin-top: 2rem;
+        margin-bottom: 2rem;
+        box-shadow: 0px 4px 10px rgba(0,0,0,0.2);
+    }
+    h1, h2, h3, h4, p, label, .stMarkdown {
+        color: #1E1E1E !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True
+)
+
+# Модельді жүктеу
+@st.cache_resource
+def load_model():
+    return YOLO('yolov8n.pt')
+
+model = load_model()
+
+st.title("EcoVision AI - Қоқысты сұрыптау")
+st.write("Қоқыстың суретін жүктеңіз, ЖИ оның түрін анықтайды.")
+
+uploaded_file = st.file_uploader("Суретті таңдаңыз...", type=["jpg", "jpeg", "png"])
+
+if uploaded_file is not None:
+    image = Image.open(uploaded_file)
+    st.image(image, caption='Жүктелген сурет', use_column_width=True)
+    
+    with st.spinner('ЖИ суретті талдап жатыр...'):
+        results = model(image)
+        
+        # Нәтижені алу
+        names = model.names
+        detected_objects = []
+        for r in results:
+            for c in r.boxes.cls:
+                detected_objects.append(names[int(c)])
+        
+        if detected_objects:
+            st.success(f"Анықталған нысандар: {', '.join(set(detected_objects))}")
+            
+            # Қай контейнерге тастау керектігін анықтау (қарапайым логика)
+            for obj in set(detected_objects):
+                if obj in ['bottle', 'cup', 'wine glass']:
+                    st.info(f"**{obj}** -> Пластик немесе Шыны контейнеріне тастаңыз.")
+                elif obj in ['book', 'paper']:
+                    st.info(f"**{obj}** -> Қағаз контейнеріне тастаңыз.")
+                elif obj in ['banana', 'apple', 'orange', 'carrot']:
+                    st.info(f"**{obj}** -> Органикалық қалдықтар контейнеріне тастаңыз.")
+                else:
+                    st.warning(f"**{obj}** -> Бұл нысанның нақты қай контейнерге жататынын тексеріңіз.")
+        else:
+            st.warning("Ештеңе анықталмады. Басқа сурет жүктеп көріңіз.")
+import streamlit as st
+from ultralytics import YOLO
+from PIL import Image
 import pandas as pd
-import os
 import sqlite3
 from datetime import datetime
-from PIL import Image
-from ultralytics import YOLO
 
-# ==========================================
-# 1. PAGE CONFIG
-# ==========================================
+# ---------------- НАСТРОЙКАЛАР ----------------
 
 st.set_page_config(
     page_title="EcoVision AI",
-    page_icon="🌱",
+    page_icon="♻️",
     layout="wide"
 )
 
-# ==========================================
-# 2. SESSION STATE
-# ==========================================
+DB = "ecovision_history.db"
 
-defaults = {
-    "page": "Басты бет",
-    "lang": "kk",
-    "history": [],
-    "last_result": [],
-    "challenge_points": 0,
-    "completed_tasks": [],
-    "challenge_date": str(datetime.now().date())
-}
 
-for key, value in defaults.items():
-    if key not in st.session_state:
-        st.session_state[key] = value
-
-# ==========================================
-# 3. LANGUAGE
-# ==========================================
-
-LANG = {
-    "kk": {
-        "home": "🏠 Басты бет",
-        "detect": "♻️ Қоқысты анықтау",
-        "stats": "📊 Статистика",
-        "history": "🕘 Анықтау тарихы",
-        "challenge": "🏆 Eco Challenge",
-        "tips": "💡 Кеңестер",
-        "about": "ℹ️ Жоба туралы",
-        "welcome": "Қош келдіңіз!",
-        "subtitle": "Ақылды экологиялық сұрыптау платформасы",
-        "description": "Жасанды интеллект көмегімен қалдықтарды анықтап, дұрыс сұрыптаңыз.",
-        "upload": "Қоқыстың суретін жүктеңіз",
-        "camera": "Немесе камера арқылы сурет түсіріңіз",
-        "analyze": "🤖 Қоқысты анықтау",
-        "result": "AI анықтау нәтижесі",
-        "object": "Анықталған зат",
-        "confidence": "Сенімділік",
-        "category": "Қалдық санаты",
-        "advice": "Ұсыныс",
-        "bin": "Сізге қажетті қоқыс жәшігі",
-        "total": "Жалпы анықталған заттар",
-        "average": "Орташа сенімділік",
-        "categories": "Қалдық санаттары",
-        "download": "📥 Есепті жүктеу",
-        "clear": "🗑 Тарихты тазалау",
-        "empty": "Әзірге анықтау тарихы жоқ. Алдымен сурет жүктеп көріңіз.",
-        "task": "Бүгінгі экологиялық тапсырма",
-        "done": "✅ Тапсырманы орындадым",
-        "success": "Жарайсыз! Сізге 10 Eco ұпай қосылды!",
-        "points": "Жинаған ұпайларыңыз",
-        "mission": "Біздің миссиямыз",
-        "technology": "Қолданылған технологиялар",
-        "footer": "Таза болашақ үшін бірге!",
-        "plastic": "Пластик",
-        "paper": "Қағаз",
-        "glass": "Шыны",
-        "metal": "Металл",
-        "organic": "Органикалық қалдық",
-        "other": "Басқа зат",
-        "unknown": "Материалды нақтылау қажет",
-        "tips_title": "Экологиялық кеңестер",
-        "history_info": "Бұл бөлімде сіз анықтаған қалдықтардың тарихы сақталады.",
-        "no_stats": "Статистика әзірге жоқ. Қоқыс суретін анықтаңыз.",
-        "language": "🌐 Тілді таңдау",
-        "project": "EcoVision AI — жасанды интеллект көмегімен қалдықтарды анықтап, оларды дұрыс сұрыптауға көмектесетін экологиялық платформа."
-    },
-
-    "ru": {
-        "home": "🏠 Главная",
-        "detect": "♻️ Определение отходов",
-        "stats": "📊 Статистика",
-        "history": "🕘 История",
-        "challenge": "🏆 Eco Challenge",
-        "tips": "💡 Советы",
-        "about": "ℹ️ О проекте",
-        "welcome": "Добро пожаловать!",
-        "subtitle": "Умная экологическая платформа сортировки",
-        "description": "Определяйте и сортируйте отходы с помощью искусственного интеллекта.",
-        "upload": "Загрузите изображение отходов",
-        "camera": "Или сделайте фото камерой",
-        "analyze": "🤖 Определить отходы",
-        "result": "Результат AI",
-        "object": "Обнаруженный объект",
-        "confidence": "Уверенность",
-        "category": "Категория",
-        "advice": "Рекомендация",
-        "bin": "Подходящий контейнер",
-        "total": "Всего объектов",
-        "average": "Средняя уверенность",
-        "categories": "Категории отходов",
-        "download": "📥 Скачать отчет",
-        "clear": "🗑 Очистить историю",
-        "empty": "История пока пуста. Сначала загрузите изображение.",
-        "task": "Экологическое задание дня",
-        "done": "✅ Выполнено",
-        "success": "Отлично! Вам начислено 10 Eco баллов!",
-        "points": "Ваши баллы",
-        "mission": "Наша миссия",
-        "technology": "Используемые технологии",
-        "footer": "Вместе к чистому будущему!",
-        "plastic": "Пластик",
-        "paper": "Бумага",
-        "glass": "Стекло",
-        "metal": "Металл",
-        "organic": "Органические отходы",
-        "other": "Другой объект",
-        "unknown": "Необходимо уточнить материал",
-        "tips_title": "Экологические советы",
-        "history_info": "Здесь сохраняется история ваших обнаружений.",
-        "no_stats": "Статистики пока нет. Загрузите изображение.",
-        "language": "🌐 Выберите язык",
-        "project": "EcoVision AI — экологическая платформа для определения и сортировки отходов с помощью искусственного интеллекта."
-    },
-
-    "en": {
-        "home": "🏠 Home",
-        "detect": "♻️ Waste Detection",
-        "stats": "📊 Statistics",
-        "history": "🕘 Detection History",
-        "challenge": "🏆 Eco Challenge",
-        "tips": "💡 Tips",
-        "about": "ℹ️ About",
-        "welcome": "Welcome!",
-        "subtitle": "Smart Environmental Sorting Platform",
-        "description": "Identify and sort waste using artificial intelligence.",
-        "upload": "Upload waste image",
-        "camera": "Or take a photo",
-        "analyze": "🤖 Detect Waste",
-        "result": "AI Detection Result",
-        "object": "Detected object",
-        "confidence": "Confidence",
-        "category": "Category",
-        "advice": "Recommendation",
-        "bin": "Recommended bin",
-        "total": "Total detected objects",
-        "average": "Average confidence",
-        "categories": "Waste categories",
-        "download": "📥 Download Report",
-        "clear": "🗑 Clear History",
-        "empty": "No history yet. Upload an image first.",
-        "task": "Today's Eco Challenge",
-        "done": "✅ Completed",
-        "success": "Great! You received 10 Eco points!",
-        "points": "Your points",
-        "mission": "Our Mission",
-        "technology": "Technologies Used",
-        "footer": "Together for a cleaner future!",
-        "plastic": "Plastic",
-        "paper": "Paper",
-        "glass": "Glass",
-        "metal": "Metal",
-        "organic": "Organic Waste",
-        "other": "Other object",
-        "unknown": "Material needs verification",
-        "tips_title": "Environmental Tips",
-        "history_info": "Your detection history is stored here.",
-        "no_stats": "No statistics yet. Upload an image.",
-        "language": "🌐 Select language",
-        "project": "EcoVision AI is an environmental platform that helps identify and sort waste using artificial intelligence."
-    }
-}
-
-lang_names = {
-    "🇰🇿 Қазақша": "kk",
-    "🇷🇺 Русский": "ru",
-    "🇬🇧 English": "en"
-}
-
-# ==========================================
-# 4. LANGUAGE SELECTOR
-# ==========================================
-
-selected = st.sidebar.selectbox(
-    "🌐 Language / Тіл",
-    list(lang_names.keys()),
-    index=list(lang_names.values()).index(st.session_state.lang)
-)
-
-if lang_names[selected] != st.session_state.lang:
-    st.session_state.lang = lang_names[selected]
-    st.rerun()
-
-t = LANG[st.session_state.lang]
-
-# ==========================================
-# 5. DESIGN
-# ==========================================
+# ---------------- ДИЗАЙН ----------------
 
 st.markdown("""
 <style>
-
-@import url(
-'https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;800&display=swap'
-);
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap');
 
 html, body, [class*="css"] {
-    font-family: 'Roboto', sans-serif !important;
+    font-family: Manrope, sans-serif;
 }
 
 .stApp {
-    background: linear-gradient(
-        135deg,
-        #E3F3E7,
-        #FFFFFF,
-        #D9EFDF
-    );
+    background: linear-gradient(135deg, #f2faf4, #edf7f0);
 }
 
 .block-container {
-    background: white;
-    border-radius: 20px;
-    padding: 2rem !important;
-    margin-top: 1rem;
-    box-shadow: 0 5px 25px rgba(0,0,0,0.08);
+    max-width: 1200px;
+    padding-top: 2rem;
 }
-
-/* HEADINGS */
-
-h1 {
-    color: #14532D !important;
-    font-weight: 800 !important;
-}
-
-h2, h3 {
-    color: #166534 !important;
-    font-weight: 700 !important;
-}
-
-/* TEXT */
-
-p, label, li {
-    color: #263B2D !important;
-}
-
-/* BUTTONS: WHITE FONT */
-
-.stButton > button {
-    background-color: #198754 !important;
-    color: #FFFFFF !important;
-    border: 2px solid #198754 !important;
-    border-radius: 13px !important;
-    min-height: 52px !important;
-    font-size: 17px !important;
-    font-weight: 700 !important;
-}
-
-.stButton > button p,
-.stButton > button span,
-.stButton > button div {
-    color: #FFFFFF !important;
-}
-
-.stButton > button:hover {
-    background-color: #126B40 !important;
-    border-color: #126B40 !important;
-}
-
-/* DOWNLOAD BUTTON */
-
-.stDownloadButton > button {
-    background: #176B40 !important;
-    color: white !important;
-}
-
-.stDownloadButton > button p {
-    color: white !important;
-}
-
-/* SIDEBAR */
 
 [data-testid="stSidebar"] {
-    background: #E1F2E5 !important;
+    background: #103d2b;
 }
 
 [data-testid="stSidebar"] * {
-    color: #14532D !important;
+    color: white !important;
 }
 
-/* CARDS */
-
-.eco-card {
-    background: #EAF7ED;
-    border: 1px solid #C4E5CC;
-    border-left: 6px solid #198754;
-    border-radius: 15px;
-    padding: 20px;
-    margin: 12px 0;
+.hero {
+    background: linear-gradient(120deg, #103d2b, #23784e);
+    padding: 2rem;
+    border-radius: 22px;
+    color: white;
 }
 
-.eco-card h3 {
-    color: #14532D !important;
+.hero h1 {
+    color: white;
+    font-size: 2.5rem;
 }
 
-.eco-card p {
-    color: #263B2D !important;
+.card {
+    background: white;
+    border: 1px solid #e1eee4;
+    border-radius: 17px;
+    padding: 1.1rem;
+    margin-bottom: 12px;
 }
 
-/* METRICS */
+.card h3 {
+    color: #174b33;
+}
+
+div.stButton > button,
+div.stDownloadButton > button {
+    background: #187347;
+    color: white !important;
+    border: 0;
+    border-radius: 11px;
+    font-weight: 700;
+}
 
 [data-testid="stMetric"] {
-    background: #EAF7ED;
-    padding: 15px;
-    border-radius: 14px;
-    border: 1px solid #C4E5CC;
-}
-
-[data-testid="stMetricValue"] {
-    color: #14532D !important;
-}
-
-/* FILE UPLOADER */
-
-[data-testid="stFileUploader"] {
-    background: #F0F9F2;
-    border: 2px dashed #69A77C;
+    background: white;
+    padding: 1rem;
     border-radius: 15px;
-    padding: 15px;
 }
-
-[data-testid="stFileUploader"] * {
-    color: #14532D !important;
-}
-
-/* MOBILE */
-
-@media(max-width:768px) {
-    .block-container {
-        padding: 1rem !important;
-    }
-
-    h1 {
-        font-size: 28px !important;
-    }
-}
-
 </style>
 """, unsafe_allow_html=True)
 
-# ==========================================
-# 6. DATABASE
-# ==========================================
 
-# SQLite арқылы анықтау тарихын сақтау
-
-DB_NAME = "ecovision.db"
+# ---------------- ДЕРЕКҚОР ----------------
 
 def init_db():
-    conn = sqlite3.connect(DB_NAME)
-
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS detections (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT,
-            object TEXT,
-            category TEXT,
-            confidence REAL
-        )
-    """)
-
-    conn.commit()
-    conn.close()
-
-def save_detection(obj, category, confidence):
-    conn = sqlite3.connect(DB_NAME)
-
-    conn.execute("""
-        INSERT INTO detections
-        (date, object, category, confidence)
-        VALUES (?, ?, ?, ?)
-    """, (
-        datetime.now().strftime("%d.%m.%Y %H:%M"),
-        obj,
-        category,
-        confidence
-    ))
-
-    conn.commit()
-    conn.close()
-
-def get_history():
-    conn = sqlite3.connect(DB_NAME)
-
-    df = pd.read_sql_query(
-        "SELECT * FROM detections ORDER BY id DESC",
-        conn
-    )
-
-    conn.close()
-    return df
-
-def clear_history():
-    conn = sqlite3.connect(DB_NAME)
-
-    conn.execute("DELETE FROM detections")
-
-    conn.commit()
-    conn.close()
+    with sqlite3.connect(DB) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS detections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT,
+                object_name TEXT,
+                category TEXT,
+                confidence REAL,
+                advice TEXT
+            )
+        """)
 
 init_db()
 
-# ==========================================
-# 7. AI MODEL
-# ==========================================
+
+# ---------------- YOLO МОДЕЛІ ----------------
 
 @st.cache_resource
-def load_model():
+def get_model():
+    return YOLO("yolov8n.pt")
 
-    if os.path.exists("waste_best.pt"):
-        return YOLO("waste_best.pt"), True
 
-    return YOLO("yolov8n.pt"), False
+# ---------------- ҚАЛДЫҚ КАТЕГОРИЯЛАРЫ ----------------
 
-try:
-    model, special_model = load_model()
-    model_error = None
+WASTE = {
+    "wine glass": (
+        "Шыны",
+        "Жасыл жәшік",
+        "🍷",
+        "Шыны ыдысты босатып, бөлек жинаңыз."
+    ),
 
-except Exception as e:
-    model = None
-    special_model = False
-    model_error = str(e)
+    "book": (
+        "Қағаз",
+        "Көк жәшік",
+        "📚",
+        "Қағазды құрғақ күйде сақтаңыз."
+    ),
 
-# ==========================================
-# 8. WASTE CLASSIFICATION
-# ==========================================
+    "banana": (
+        "Органикалық қалдық",
+        "Қоңыр жәшік",
+        "🍌",
+        "Жеміс қалдығын органикалық қалдықтарға салыңыз."
+    ),
 
-def classify(name):
+    "apple": (
+        "Органикалық қалдық",
+        "Қоңыр жәшік",
+        "🍎",
+        "Жеміс қалдығын органикалық қалдықтарға салыңыз."
+    ),
 
-    name = name.lower().strip()
-    name = name.replace("_", " ")
+    "orange": (
+        "Органикалық қалдық",
+        "Қоңыр жәшік",
+        "🍊",
+        "Жеміс қалдығын органикалық қалдықтарға салыңыз."
+    ),
 
-    categories = {
-        "plastic": [
-            "plastic", "plastic bottle",
-            "plastic bag", "plastic container"
-        ],
+    "broccoli": (
+        "Органикалық қалдық",
+        "Қоңыр жәшік",
+        "🥦",
+        "Көкөніс қалдығын органикалық қалдықтарға салыңыз."
+    ),
 
-        "paper": [
-            "paper", "cardboard", "book",
-            "newspaper", "paperboard"
-        ],
+    "carrot": (
+        "Органикалық қалдық",
+        "Қоңыр жәшік",
+        "🥕",
+        "Көкөніс қалдығын органикалық қалдықтарға салыңыз."
+    ),
 
-        "glass": [
-            "glass", "wine glass",
-            "glass bottle", "glass jar"
-        ],
+    "sandwich": (
+        "Органикалық қалдық",
+        "Қоңыр жәшік",
+        "🥪",
+        "Тағам қалдығын органикалық қалдықтарға салыңыз."
+    ),
 
-        "metal": [
-            "metal", "can", "tin can",
-            "aluminum", "aluminium",
-            "metal can"
-        ],
+    "pizza": (
+        "Органикалық қалдық",
+        "Қоңыр жәшік",
+        "🍕",
+        "Тағам қалдығын органикалық қалдықтарға салыңыз."
+    ),
 
-        "organic": [
-            "banana", "apple", "orange",
-            "carrot", "food", "vegetable",
-            "fruit", "organic"
+    "donut": (
+        "Органикалық қалдық",
+        "Қоңыр жәшік",
+        "🍩",
+        "Тағам қалдығын органикалық қалдықтарға салыңыз."
+    ),
+
+    "cake": (
+        "Органикалық қалдық",
+        "Қоңыр жәшік",
+        "🍰",
+        "Тағам қалдығын органикалық қалдықтарға салыңыз."
+    )
+}
+
+
+# ---------------- СУРЕТТІ ТАЛДАУ ----------------
+
+def analyze_image(image, threshold):
+
+    model = get_model()
+
+    result = model.predict(
+        image,
+        conf=threshold,
+        verbose=False
+    )[0]
+
+    annotated = Image.fromarray(
+        result.plot()[:, :, ::-1]
+    )
+
+    found = []
+
+    if result.boxes is not None:
+
+        for box in result.boxes:
+
+            class_id = int(box.cls[0].item())
+
+            name = model.names[class_id]
+
+            confidence = float(box.conf[0].item())
+
+            if name in WASTE:
+
+                category, bin_name, emoji, advice = WASTE[name]
+
+                found.append({
+                    "name": name,
+                    "category": category,
+                    "bin": bin_name,
+                    "emoji": emoji,
+                    "confidence": confidence,
+                    "advice": advice
+                })
+
+            elif name == "bottle":
+
+                found.append({
+                    "name": name,
+                    "category": "Бөтелке — материалы белгісіз",
+                    "bin": "Материалын тексеріңіз",
+                    "emoji": "🧴",
+                    "confidence": confidence,
+                    "advice": (
+                        "Модель бөтелкені таниды, бірақ оның "
+                        "пластик немесе шыны екенін ажыратпайды."
+                    )
+                })
+
+    return found, annotated
+
+
+# ---------------- ТАРИХҚА САҚТАУ ----------------
+
+def save_history(rows):
+
+    with sqlite3.connect(DB) as conn:
+
+        for item in rows:
+
+            conn.execute("""
+                INSERT INTO detections
+                (created_at, object_name, category, confidence, advice)
+                VALUES (?, ?, ?, ?, ?)
+            """, (
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                item["name"],
+                item["category"],
+                item["confidence"],
+                item["advice"]
+            ))
+
+
+# ---------------- БОЙЫНША МӘЗІР ----------------
+
+with st.sidebar:
+
+    st.markdown("## ♻️ EcoVision AI")
+
+    st.caption("Ақылды қалдықтарды сұрыптау")
+
+    page = st.radio(
+        "МӘЗІР",
+        [
+            "Басты бет",
+            "Қалдықты анықтау",
+            "Тарих",
+            "Статистика",
+            "Эко кеңестер",
+            "Жоба туралы"
         ]
-    }
+    )
 
-    for category, words in categories.items():
+    st.markdown("---")
 
-        if name in words or any(
-            name.startswith(word + " ") for word in words
-        ):
-            return category
+    st.caption("YOLOv8n • Streamlit")
 
-    # COCO моделіндегі bottle материалы нақты белгісіз.
-    if name == "bottle":
-        return "unknown"
 
-    return "other"
+# ---------------- БАСТЫ БЕТ ----------------
 
-# ==========================================
-# 9. CATEGORY INFORMATION
-# ==========================================
+if page == "Басты бет":
 
-CATEGORY = {
-    "kk": {
-        "plastic": "Пластик",
-        "paper": "Қағаз",
-        "glass": "Шыны",
-        "metal": "Металл",
-        "organic": "Органикалық қалдық",
-        "other": "Басқа зат",
-        "unknown": "Материалы анықталмаған зат"
-    },
-
-    "ru": {
-        "plastic": "Пластик",
-        "paper": "Бумага",
-        "glass": "Стекло",
-        "metal": "Металл",
-        "organic": "Органические отходы",
-        "other": "Другой объект",
-        "unknown": "Материал не определен"
-    },
-
-    "en": {
-        "plastic": "Plastic",
-        "paper": "Paper",
-        "glass": "Glass",
-        "metal": "Metal",
-        "organic": "Organic waste",
-        "other": "Other object",
-        "unknown": "Unknown material"
-    }
-}
-
-BIN = {
-    "plastic": {
-        "color": "#F4D03F",
-        "emoji": "🟡"
-    },
-
-    "paper": {
-        "color": "#3985DB",
-        "emoji": "🔵"
-    },
-
-    "glass": {
-        "color": "#239B68",
-        "emoji": "🟢"
-    },
-
-    "metal": {
-        "color": "#89939D",
-        "emoji": "⚙️"
-    },
-
-    "organic": {
-        "color": "#98623D",
-        "emoji": "🟤"
-    },
-
-    "other": {
-        "color": "#888888",
-        "emoji": "⚪"
-    },
-
-    "unknown": {
-        "color": "#888888",
-        "emoji": "❔"
-    }
-}
-
-ADVICE = {
-    "kk": {
-        "plastic": "Пластикті босатып, жергілікті сұрыптау ережесіне сай қайта өңдеуге жіберіңіз.",
-        "paper": "Қағазды құрғақ күйде бөлек жинаңыз.",
-        "glass": "Шыныны арнайы қабылдау орнына өткізіңіз.",
-        "metal": "Металл қалдықтарын бөлек жинап, қайта өңдеуге жіберіңіз.",
-        "organic": "Органикалық қалдықтарды компост жасауға пайдалануға болады.",
-        "other": "Заттың материалын анықтап, сұрыптау ережесін тексеріңіз.",
-        "unknown": "Заттың нақты материалын тексеріңіз. Бөтелке пластик те, шыны да болуы мүмкін."
-    },
-
-    "ru": {
-        "plastic": "Сдавайте пластик на переработку согласно местным правилам.",
-        "paper": "Собирайте бумагу отдельно и в сухом виде.",
-        "glass": "Сдавайте стекло в специальные пункты приема.",
-        "metal": "Собирайте металл отдельно для переработки.",
-        "organic": "Органические отходы можно использовать для компоста.",
-        "other": "Проверьте материал и местные правила сортировки.",
-        "unknown": "Проверьте материал. Бутылка может быть пластиковой или стеклянной."
-    },
-
-    "en": {
-        "plastic": "Recycle plastic according to local rules.",
-        "paper": "Collect paper separately and keep it dry.",
-        "glass": "Take glass to designated collection points.",
-        "metal": "Collect metal separately for recycling.",
-        "organic": "Organic waste can be composted.",
-        "other": "Check the material and local sorting rules.",
-        "unknown": "Check the material. The bottle may be plastic or glass."
-    }
-}
-
-# ==========================================
-# 10. BIN ILLUSTRATION
-# ==========================================
-
-def show_bin(category):
-
-    info = BIN[category]
-
-    name = CATEGORY[st.session_state.lang][category]
-
-    advice = ADVICE[st.session_state.lang][category]
-
-    st.markdown(f"""
-    <div style="
-        background:#F5FAF6;
-        border:2px solid {info['color']};
-        border-radius:20px;
-        padding:22px;
-        text-align:center;
-        margin:15px 0;
-    ">
-
-        <div style="font-size:55px;">
-            {info['emoji']}
-        </div>
-
-        <div style="
-            width:105px;
-            height:110px;
-            background:{info['color']};
-            margin:20px auto;
-            border-radius:12px 12px 22px 22px;
-            border:3px solid rgba(0,0,0,0.12);
-        ">
-
-            <div style="
-                height:12px;
-                width:120px;
-                background:{info['color']};
-                margin-left:-8px;
-                border-radius:8px;
-            "></div>
-
-            <div style="
-                color:white;
-                font-size:42px;
-                padding-top:25px;
-            ">
-                ♻
-            </div>
-
-        </div>
-
-        <h2 style="color:#14532D !important;">
-            {name}
-        </h2>
-
-        <p style="color:#263B2D !important;">
-            {advice}
+    st.markdown("""
+    <div class="hero">
+        <h1>♻️ EcoVision AI</h1>
+        <p>
+        Қалдықтарды сурет арқылы анықтап,
+        дұрыс сұрыптауға көмектесетін ақылды жүйе.
         </p>
-
     </div>
     """, unsafe_allow_html=True)
 
-# ==========================================
-# 11. HEADER
-# ==========================================
-
-st.markdown("""
-<div style="
-background:linear-gradient(110deg,#14532D,#269653);
-padding:30px;
-border-radius:20px;
-text-align:center;
-">
-
-<h1 style="color:white !important;">
-🌱 EcoVision AI
-</h1>
-
-<p style="color:white !important;font-size:19px;">
-Smart Environmental Sorting Platform
-</p>
-
-<p style="color:white !important;">
-Protect Nature • Reduce Waste • Save Our Planet
-</p>
-
-</div>
-""", unsafe_allow_html=True)
-
-# ==========================================
-# 12. NAVIGATION
-# ==========================================
-
-pages = [
-    t["home"],
-    t["detect"],
-    t["stats"],
-    t["history"],
-    t["challenge"],
-    t["tips"],
-    t["about"]
-]
-
-page = st.sidebar.radio(
-    "🌿 MENU",
-    pages,
-    index=pages.index(st.session_state.page)
-    if st.session_state.page in pages else 0
-)
-
-st.session_state.page = page
-
-# ==========================================
-# 13. HOME
-# ==========================================
-
-if page == t["home"]:
-
-    st.header(t["welcome"])
-
-    st.write(t["description"])
-
-    c1, c2, c3 = st.columns(3)
-
-    c1.metric("🤖 AI", "YOLOv8")
-
-    c2.metric("♻️", "5 санат")
-
-    c3.metric("🌍", "Eco Future")
-
-    st.markdown(f"""
-    <div class="eco-card">
-        <h3>🌍 {t["mission"]}</h3>
-        <p>{t["project"]}</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.subheader("🌿 EcoVision AI мүмкіндіктері")
-
-    col1, col2 = st.columns(2)
+    col1, col2, col3 = st.columns(3)
 
     with col1:
-
-        if st.button(t["detect"], use_container_width=True):
-            st.session_state.page = t["detect"]
-            st.rerun()
-
-        if st.button(t["stats"], use_container_width=True):
-            st.session_state.page = t["stats"]
-            st.rerun()
-
-        if st.button(t["history"], use_container_width=True):
-            st.session_state.page = t["history"]
-            st.rerun()
+        st.markdown("""
+        <div class="card">
+            <h3>📷 Анықтау</h3>
+            <p>Сурет арқылы нысанды анықтау.</p>
+        </div>
+        """, unsafe_allow_html=True)
 
     with col2:
+        st.markdown("""
+        <div class="card">
+            <h3>🗂 Тарих</h3>
+            <p>Бұрынғы нәтижелерді сақтау.</p>
+        </div>
+        """, unsafe_allow_html=True)
 
-        if st.button(t["challenge"], use_container_width=True):
-            st.session_state.page = t["challenge"]
-            st.rerun()
+    with col3:
+        st.markdown("""
+        <div class="card">
+            <h3>🌱 Кеңестер</h3>
+            <p>Экология туралы пайдалы ақпарат.</p>
+        </div>
+        """, unsafe_allow_html=True)
 
-        if st.button(t["tips"], use_container_width=True):
-            st.session_state.page = t["tips"]
-            st.rerun()
-
-        if st.button(t["about"], use_container_width=True):
-            st.session_state.page = t["about"]
-            st.rerun()
-
-# ==========================================
-# 14. DETECTION
-# ==========================================
-
-elif page == t["detect"]:
-
-    st.header(t["detect"])
-
-    st.write(t["upload"])
-
-    uploaded = st.file_uploader(
-        "📸 JPG / PNG",
-        type=["jpg", "jpeg", "png"],
-        key="upload_image"
+    st.info(
+        "Жоба дайын YOLOv8n моделін қолданады. "
+        "Модель COCO деректер жиынындағы 80 жалпы нысанды таниды."
     )
 
-    st.write(t["camera"])
 
-    camera = st.camera_input(
-        "📷 Camera",
-        key="camera_image"
+# ---------------- ҚАЛДЫҚТЫ АНЫҚТАУ ----------------
+
+elif page == "Қалдықты анықтау":
+
+    st.title("📷 Қалдықты сурет арқылы анықтау")
+
+    file = st.file_uploader(
+        "Суретті таңдаңыз",
+        type=["jpg", "jpeg", "png"]
     )
 
-    source = camera if camera is not None else uploaded
+    threshold = st.slider(
+        "Анықтау шегі",
+        0.10,
+        0.90,
+        0.35,
+        0.05
+    )
 
-    if model_error:
-        st.error("AI Model Error: " + model_error)
+    if file:
 
-    if source is not None and model is not None:
-
-        image = Image.open(source).convert("RGB")
+        image = Image.open(file).convert("RGB")
 
         st.image(
             image,
-            caption="Uploaded Image",
+            caption="Жүктелген сурет",
             use_container_width=True
         )
 
-        if st.button(t["analyze"], use_container_width=True):
+        if st.button(
+            "🔍 Суретті талдау",
+            type="primary",
+            use_container_width=True
+        ):
 
-            with st.spinner("AI суретті талдап жатыр..."):
+            with st.spinner("Сурет талданып жатыр..."):
 
-                results = model.predict(
-                    image,
-                    conf=0.25
-                )
+                try:
 
-                objects = []
-
-                for result in results:
-
-                    for box in result.boxes:
-
-                        name = model.names[
-                            int(box.cls[0])
-                        ]
-
-                        confidence = float(box.conf[0]) * 100
-
-                        category = classify(name)
-
-                        objects.append({
-                            "name": name,
-                            "confidence": confidence,
-                            "category": category
-                        })
-
-                st.session_state.last_result = objects
-
-                for item in objects:
-
-                    save_detection(
-                        item["name"],
-                        item["category"],
-                        item["confidence"]
+                    rows, marked_image = analyze_image(
+                        image,
+                        threshold
                     )
 
-                st.session_state.last_annotated = results[0].plot()
+                    st.session_state["result_rows"] = rows
+                    st.session_state["result_image"] = marked_image
+                    st.session_state["result_file"] = file.name
 
-        if st.session_state.last_result:
+                    save_history(rows)
 
-            st.subheader(t["result"])
+                except Exception as error:
 
-            if "last_annotated" in st.session_state:
+                    st.error(f"Қате пайда болды: {error}")
 
-                st.image(
-                    st.session_state.last_annotated,
-                    channels="BGR",
-                    use_container_width=True
+        if (
+            st.session_state.get("result_file") == file.name
+            and "result_image" in st.session_state
+        ):
+
+            st.subheader("Модель нәтижесі")
+
+            st.image(
+                st.session_state["result_image"],
+                use_container_width=True
+            )
+
+            rows = st.session_state["result_rows"]
+
+            if not rows:
+
+                st.warning(
+                    "Қолдау көрсетілетін қалдық нысандары табылмады."
                 )
 
-            for item in st.session_state.last_result:
+            else:
 
-                category = item["category"]
-
-                category_name = CATEGORY[
-                    st.session_state.lang
-                ][category]
-
-                st.markdown(f"""
-                <div class="eco-card">
-
-                    <h3>♻️ {category_name}</h3>
-
-                    <p>
-                    <b>{t["object"]}:</b>
-                    {category_name}
-                    </p>
-
-                    <p>
-                    <b>{t["confidence"]}:</b>
-                    {item["confidence"]:.1f}%
-                    </p>
-
-                    <p>
-                    <b>{t["advice"]}:</b>
-                    {ADVICE[st.session_state.lang][category]}
-                    </p>
-
-                </div>
-                """, unsafe_allow_html=True)
-
-                st.progress(
-                    min(int(item["confidence"]), 100)
+                st.success(
+                    f"{len(rows)} нысан анықталды."
                 )
 
-                st.subheader("🗑 " + t["bin"])
+                for index, item in enumerate(rows, 1):
 
-                show_bin(category)
+                    st.markdown(f"""
+                    <div class="card">
+                        <h3>
+                        {item['emoji']} {index}. {item['name'].capitalize()}
+                        </h3>
 
-            if not st.session_state.last_result:
-                st.warning(t["analyze_error"])
+                        <b>Категория:</b> {item['category']}<br>
 
-    if source is None:
-        st.info("Сурет жүктегеннен кейін AI анықтау батырмасын басыңыз.")
+                        <b>Жәшік:</b> {item['bin']}<br>
 
-# ==========================================
-# 15. STATISTICS
-# ==========================================
+                        <b>Сенімділік:</b>
+                        {item['confidence'] * 100:.1f}%
 
-elif page == t["stats"]:
+                        <p>{item['advice']}</p>
+                    </div>
+                    """, unsafe_allow_html=True)
 
-    st.header(t["stats"])
+    st.caption(
+        "Ескерту: модель бөтелкенің пластик немесе шыны екенін "
+        "өздігінен ажырата алмайды."
+    )
 
-    df = get_history()
 
-    if not df.empty:
+# ---------------- ТАРИХ ----------------
 
-        c1, c2, c3 = st.columns(3)
+elif page == "Тарих":
 
-        c1.metric(t["total"], len(df))
+    st.title("🗂 Анықтау тарихы")
 
-        c2.metric(
-            t["average"],
-            f"{df['confidence'].mean():.1f}%"
+    with sqlite3.connect(DB) as conn:
+
+        df = pd.read_sql_query(
+            "SELECT * FROM detections ORDER BY id DESC",
+            conn
         )
 
-        c3.metric(
-            "Eco Categories",
-            df["category"].nunique()
-        )
+    if df.empty:
 
-        st.subheader("📊 Қалдықтар диаграммасы")
-
-        chart = df["category"].value_counts()
-
-        st.bar_chart(chart)
-
-        st.subheader("📈 Санаттар бойынша мәлімет")
-
-        for category, count in chart.items():
-
-            if category in CATEGORY["kk"]:
-
-                st.write(
-                    f"♻️ {CATEGORY['kk'][category]}: {count}"
-                )
-
-        st.dataframe(
-            df,
-            use_container_width=True
-        )
-
-        st.download_button(
-            t["download"],
-            df.to_csv(index=False).encode("utf-8-sig"),
-            file_name="EcoVision_Statistics.csv",
-            mime="text/csv"
-        )
+        st.info("Тарих әзірге бос.")
 
     else:
-
-        st.info(t["no_stats"])
-
-        st.markdown("""
-        ### Статистика қалай жұмыс істейді?
-
-        1. Қоқыстың суретін жүктеңіз.
-        2. AI анықтау батырмасын басыңыз.
-        3. Нәтиже автоматты түрде тарихқа жазылады.
-        4. Статистика бөліміне өтіңіз.
-        5. Диаграмма мен көрсеткіштерді қараңыз.
-        """)
-
-# ==========================================
-# 16. HISTORY
-# ==========================================
-
-elif page == t["history"]:
-
-    st.header(t["history"])
-
-    st.markdown(f"""
-    <div class="eco-card">
-        <h3>🕘 Анықтау тарихы</h3>
-        <p>{t["history_info"]}</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    df = get_history()
-
-    if not df.empty:
-
-        st.success(
-            f"Барлығы {len(df)} анықтау нәтижесі сақталған."
-        )
 
         st.dataframe(
             df,
@@ -1000,252 +543,128 @@ elif page == t["history"]:
             hide_index=True
         )
 
-        st.subheader("♻️ Соңғы анықтаулар")
-
-        for _, row in df.head(10).iterrows():
-
-            category = row["category"]
-
-            category_name = CATEGORY[
-                st.session_state.lang
-            ].get(category, category)
-
-            st.markdown(f"""
-            <div class="eco-card">
-                <h3>♻️ {category_name}</h3>
-                <p>Уақыты: {row['date']}</p>
-                <p>Сенімділігі: {row['confidence']:.1f}%</p>
-            </div>
-            """, unsafe_allow_html=True)
-
         st.download_button(
-            t["download"],
+            "⬇️ CSV жүктеу",
             df.to_csv(index=False).encode("utf-8-sig"),
-            "EcoVision_History.csv",
+            "ecovision_history.csv",
             "text/csv"
         )
 
-        if st.button(t["clear"]):
+        if st.button("Тарихты тазалау"):
 
-            clear_history()
-
-            st.session_state.last_result = []
-
-            st.success("Тарих тазартылды!")
+            with sqlite3.connect(DB) as conn:
+                conn.execute("DELETE FROM detections")
 
             st.rerun()
 
-    else:
 
-        st.info(t["empty"])
+# ---------------- СТАТИСТИКА ----------------
 
-        st.subheader("📚 Сұрыптау туралы ақпарат")
+elif page == "Статистика":
 
-        information = [
-            ("🟡 Пластик", "Пластик бөтелкелер мен пластик қаптамалар."),
-            ("🔵 Қағаз", "Қағаз, картон және газет."),
-            ("🟢 Шыны", "Шыны бөтелкелер мен шыны ыдыстар."),
-            ("⚙️ Металл", "Металл банкалар мен алюминий қалдықтары."),
-            ("🟤 Органикалық қалдық", "Жеміс-жидек және көкөніс қалдықтары.")
-        ]
+    st.title("📊 Статистика")
 
-        for title, description in information:
+    with sqlite3.connect(DB) as conn:
 
-            st.markdown(f"""
-            <div class="eco-card">
-                <h3>{title}</h3>
-                <p>{description}</p>
-            </div>
-            """, unsafe_allow_html=True)
-
-        st.warning(
-            "Бұл ақпараттық мысалдар. Нақты анықтау тарихы сурет жүктегеннен кейін толтырылады."
+        df = pd.read_sql_query(
+            "SELECT * FROM detections",
+            conn
         )
 
-# ==========================================
-# 17. ECO CHALLENGE
-# ==========================================
+    if df.empty:
 
-elif page == t["challenge"]:
+        st.info("Алдымен суреттерді талдаңыз.")
 
-    st.header(t["challenge"])
+    else:
 
-    tasks = [
-        "♻️ Пластикті бөлек жинау",
-        "💧 Суды үнемдеу",
-        "🌳 Ағаш отырғызу",
-        "📄 Қағазды сұрыптау",
-        "🛍️ Қайта қолданылатын сөмке пайдалану"
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric(
+            "Анықталған нысандар",
+            len(df)
+        )
+
+        col2.metric(
+            "Нысан түрлері",
+            df["object_name"].nunique()
+        )
+
+        col3.metric(
+            "Орташа сенімділік",
+            f"{df['confidence'].mean() * 100:.1f}%"
+        )
+
+        st.subheader("Категориялар бойынша")
+
+        st.bar_chart(
+            df["category"].value_counts()
+        )
+
+
+# ---------------- ЭКО КЕҢЕСТЕР ----------------
+
+elif page == "Эко кеңестер":
+
+    st.title("🌱 Эко кеңестер")
+
+    tips = [
+        (
+            "♻️ Қалдықты бөлек жинаңыз",
+            "Қағаз, шыны және органикалық қалдықтарды бөлек жинаңыз."
+        ),
+        (
+            "📦 Қағазды құрғақ ұстаңыз",
+            "Майланған немесе тағаммен ластанған қағазды бөлек тексеріңіз."
+        ),
+        (
+            "🧴 Қаптаманы дайындаңыз",
+            "Қайта өңдеуге өткізер алдында ыдысты босатып, жергілікті ережені тексеріңіз."
+        ),
+        (
+            "🔋 Батарейканы бөлек тапсырыңыз",
+            "Батарейкаларды кәдімгі қоқысқа тастамаңыз."
+        ),
+        (
+            "🛍️ Бірреттік заттарды азайтыңыз",
+            "Қайта қолданылатын сөмке мен бөтелкені таңдаңыз."
+        )
     ]
 
-    st.markdown("""
-    <div class="eco-card">
-        <h3>🌍 Табиғатты бірге қорғайық!</h3>
-        <p>Күнделікті экологиялық тапсырмаларды орындап,
-        Eco ұпайларын жинаңыз.</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.metric(
-        t["points"],
-        st.session_state.challenge_points
-    )
-
-    today = str(datetime.now().date())
-
-    if st.session_state.challenge_date != today:
-
-        st.session_state.challenge_date = today
-        st.session_state.completed_tasks = []
-
-    st.subheader(t["task"])
-
-    for i, task in enumerate(tasks):
-
-        completed = i in st.session_state.completed_tasks
-
-        if st.checkbox(
-            task,
-            value=completed,
-            key=f"task_{today}_{i}"
-        ):
-
-            if i not in st.session_state.completed_tasks:
-
-                st.session_state.completed_tasks.append(i)
-
-                st.session_state.challenge_points += 10
-
-                st.success(t["success"])
-
-        elif i in st.session_state.completed_tasks:
-
-            st.session_state.completed_tasks.remove(i)
-
-            st.session_state.challenge_points = max(
-                0,
-                st.session_state.challenge_points - 10
-            )
-
-    st.progress(
-        len(st.session_state.completed_tasks) / len(tasks)
-    )
-
-# ==========================================
-# 18. TIPS
-# ==========================================
-
-elif page == t["tips"]:
-
-    st.header(t["tips_title"])
-
-    tips = {
-        "kk": [
-            ("♻️ Пластик", "Пластикті қайта өңдеу орнына өткізіңіз."),
-            ("💧 Су", "Суды қажетсіз ағызбаңыз."),
-            ("🌳 Табиғат", "Ағаштар мен өсімдіктерді қорғаңыз."),
-            ("📄 Қағаз", "Қағазды бөлек жинаңыз."),
-            ("🔋 Батарея", "Батареяларды арнайы қабылдау орындарына тапсырыңыз."),
-            ("🛍️ Сөмке", "Бір рет қолданылатын пакеттерді азайтыңыз."),
-            ("🍃 Органика", "Органикалық қалдықтарды компостқа пайдаланыңыз.")
-        ],
-
-        "ru": [
-            ("♻️ Пластик", "Сдавайте пластик на переработку."),
-            ("💧 Вода", "Не расходуйте воду без необходимости."),
-            ("🌳 Природа", "Берегите деревья и растения."),
-            ("📄 Бумага", "Собирайте бумагу отдельно."),
-            ("🔋 Батарейки", "Сдавайте батарейки в специальные пункты."),
-            ("🛍️ Пакеты", "Сократите использование одноразовых пакетов."),
-            ("🍃 Органика", "Используйте органические отходы для компоста.")
-        ],
-
-        "en": [
-            ("♻️ Plastic", "Recycle plastic properly."),
-            ("💧 Water", "Avoid wasting water."),
-            ("🌳 Nature", "Protect trees and plants."),
-            ("📄 Paper", "Collect paper separately."),
-            ("🔋 Batteries", "Use designated battery collection points."),
-            ("🛍️ Bags", "Reduce single-use plastic bags."),
-            ("🍃 Organic", "Compost organic waste.")
-        ]
-    }
-
-    for title, description in tips[st.session_state.lang]:
+    for title, description in tips:
 
         st.markdown(f"""
-        <div class="eco-card">
+        <div class="card">
             <h3>{title}</h3>
             <p>{description}</p>
         </div>
         """, unsafe_allow_html=True)
 
-# ==========================================
-# 19. ABOUT
-# ==========================================
 
-elif page == t["about"]:
+# ---------------- ЖОБА ТУРАЛЫ ----------------
 
-    st.header(t["about"])
+elif page == "Жоба туралы":
 
-    st.write(t["project"])
-
-    st.markdown("""
-    <div class="eco-card">
-        <h3>🎯 Жобаның мақсаты</h3>
-        <p>
-        Қалдықтарды автоматты түрде анықтау,
-        оларды дұрыс сұрыптау және экологиялық
-        мәдениетті дамыту.
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.subheader(t["technology"])
-
-    technologies = [
-        "Python",
-        "Streamlit",
-        "YOLOv8",
-        "Pillow",
-        "Pandas",
-        "SQLite"
-    ]
-
-    for technology in technologies:
-
-        st.success("✔ " + technology)
-
-    st.subheader("🌍 Жобаның артықшылықтары")
+    st.title("ℹ️ EcoVision AI туралы")
 
     st.write("""
-    - Жасанды интеллект арқылы анықтау.
-    - Қалдықтарды сұрыптау бойынша ұсыныстар.
-    - Экологиялық статистика.
-    - Қолдануға ыңғайлы интерфейс.
-    - Көптілді қолдау.
+    EcoVision AI — қалдыққа қатысты нысандарды сурет арқылы
+    анықтап, оларды сұрыптау бойынша кеңес беретін оқу жобасы.
     """)
 
-# ==========================================
-# 20. FOOTER
-# ==========================================
+    st.markdown("""
+    **Қолданылатын технологиялар:**
 
-st.divider()
+    - Python
+    - Streamlit
+    - YOLOv8n
+    - SQLite
+    - Pandas
 
-st.markdown("""
-<div style="text-align:center;padding:20px;">
+    **Модельдің шектеулері:**
 
-<h2 style="color:#14532D !important;">
-🌱 EcoVision AI
-</h2>
+    YOLOv8n COCO деректер жиынындағы 80 жалпы нысанды таниды.
+    Ол барлық қалдықты немесе материал құрамын анықтай алмайды.
 
-<p>
-Таза болашақ үшін бірге!
-</p>
-
-<p>
-Artificial Intelligence for a Cleaner Future 🌍
-</p>
-
-</div>
-""", unsafe_allow_html=True)
+    Мысалы, бөтелкені танығанымен, оның пластик не шыны екенін
+    сенімді түрде айта алмайды.
+    """)
