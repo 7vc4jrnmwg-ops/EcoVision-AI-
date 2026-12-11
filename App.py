@@ -2,6 +2,36 @@ import streamlit as st
 from ultralytics import YOLO
 from PIL import Image
 st.markdown(
+    st.markdown(
+    """
+    <style>
+    /* Твой фон */
+    .stApp {
+        background-image: url("https://img.freepik.com/free-vector/flat-world-environment-day-background_23-2148904580.jpg"); 
+        /* Внимание: если ты загрузила свою картинку, вставь ее ссылку сюда вместо этой */
+        background-size: cover;
+        background-position: center;
+        background-attachment: fixed;
+    }
+
+    /* Плотная белая подложка (100% непрозрачная) */
+    .block-container {
+        background-color: #FFFFFF !important; 
+        border-radius: 15px;
+        padding: 2rem;
+        margin-top: 2rem;
+        margin-bottom: 2rem;
+        box-shadow: 0px 4px 10px rgba(0,0,0,0.2); /* Тень для красоты */
+    }
+
+    /* Жестко делаем весь текст черным, чтобы его было видно */
+    h1, h2, h3, h4, p, label, .stMarkdown {
+        color: #1E1E1E !important; 
+    }
+    </style>
+    """,
+    unsafe_allow_html=True
+)
     """
     <style>
     .stApp {
