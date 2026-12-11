@@ -43,3 +43,6 @@ if uploaded_file is not None:
                     st.warning(f"**{obj}** -> Бұл нысанның нақты қай контейнерге жататынын тексеріңіз.")
         else:
             st.warning("Ештеңе анықталмады. Басқа сурет жүктеп көріңіз.")
+
+st.image("https://media.giphy.com/media/3o7TKuEsB7bJ0hG1XW/giphy.gif", width=150)
+st.balloons()
