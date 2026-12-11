@@ -44,5 +44,53 @@ if uploaded_file is not None:
         else:
             st.warning("Ештеңе анықталмады. Басқа сурет жүктеп көріңіз.")
 
-st.image("https://media.giphy.com/media/3o7TKuEsB7bJ0hG1XW/giphy.gif", width=150)
-st.balloons()
+st.markdown(
+    """
+    <style>
+    /* Делаем весь сайт нежно-зеленым */
+    .stApp {
+        background-color: #E8F5E9 !important; 
+    }
+
+    /* Левая анимация */
+    .stApp::before {
+        content: "";
+        position: fixed;
+        left: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 250px; /* Размер анимации */
+        height: 250px;
+        background-image: url("https://media.giphy.com/media/3o7TKuEsB7bJ0hG1XW/giphy.gif");
+        background-size: contain;
+        background-repeat: no-repeat;
+        z-index: 0; /* Прячем за текст */
+    }
+
+    /* Правая анимация */
+    .stApp::after {
+        content: "";
+        position: fixed;
+        right: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 250px;
+        height: 250px;
+        background-image: url("https://media.giphy.com/media/3o7TKuEsB7bJ0hG1XW/giphy.gif");
+        background-size: contain;
+        background-repeat: no-repeat;
+        z-index: 0;
+    }
+
+    /* Белая подложка по центру, чтобы текст легко читался на фоне анимации */
+    .block-container {
+        background-color: rgba(255, 255, 255, 0.9);
+        border-radius: 15px;
+        padding: 2rem;
+        z-index: 1;
+        position: relative;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True
+)
